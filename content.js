@@ -1,7 +1,9 @@
 
 (function () {
+  // Prevent multiple instances of the extension UI from being injected
   if (document.getElementById("gemini-extension-root")) return;
 
+  // Create root element for extension UI
   const root = document.createElement("div");
   root.id = "gemini-extension-root";
 
@@ -21,22 +23,31 @@
       </div>
       
       <div class="gemini-body" id="gemini-body-content">
-        </div>
+      </div>
+
+      <label class="gemini-ask-question-label" for="question">Follow-up Question</label>
+      
+      <div class="gemini-ask-question">
+        <input type="text" id="question" name="question" placeholder="Ask a follow-up question...">
+        <button id="question-send-btn">Send</button>
+      </div>
     </div>
   `;
 
   document.body.appendChild(root);
 
   const triggerBtn = root.querySelector("#gemini-trigger-btn");
-  const debugBtn = root.querySelector("#gemini-debug-btn"); // New Debug Button
+  const debugBtn = root.querySelector("#gemini-debug-btn");
   const chatWindow = root.querySelector("#gemini-chat-window");
   const chatBody = root.querySelector("#gemini-body-content");
   const closeBtn = root.querySelector(".gemini-close-btn");
+  const questionInput = root.querySelector("#question");
+  const sendBtn = root.querySelector("#question-send-btn");
 
   let currentSelection = "";
   let isChatOpen = false;
 
-  //ui functions
+  // Display loading animation while API processes request
   const getLoadingHTML = () => `
     <div class="gemini-loader-container">
       <div class="gemini-spinner"></div>
@@ -44,9 +55,8 @@
     </div>
   `;
 
-// content.js - Update getResultHTML function
-  const getResultHTML = (text, context) => { 
-
+  // Format API response as HTML with markdown conversion and context display
+  const getResultHTML = (text, context) => {
     const converter = new showdown.Converter();
     const htmlText = converter.makeHtml(text);
     
@@ -58,6 +68,7 @@
   }
     
   function showButton(rect) {
+    // Don't show button if chat window is already open
     if (isChatOpen) return;
     const scrollX = window.scrollX;
     const scrollY = window.scrollY;
@@ -82,9 +93,9 @@
     chatWindow.style.display = "none";
   }
 
-  // Event listeners
+  // Event Listeners
+  // Detect text selection and show trigger button
 
-  // Selection Logic
   document.addEventListener("mouseup", () => {
     setTimeout(() => {
       const selection = window.getSelection();
@@ -102,16 +113,14 @@
 
   document.addEventListener("scroll", hideButton);
 
-  // Trigger Button Click
+  // Handle text selection trigger button click
   triggerBtn.addEventListener("mousedown", (e) => {
     e.preventDefault();
     e.stopPropagation();
     
-    // Show UI immediately with placeholder
     openChat(getLoadingHTML());
     const articleContent = document.body.innerText;
 
-    // Call API
     chrome.runtime.sendMessage({
       action: "callGeminiFromButton",
       text: currentSelection,
@@ -119,29 +128,50 @@
     });
   });
 
-  // debug chatbox
+  // Debug button: test UI with placeholder text
   debugBtn.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
     console.log("Debug button clicked");
     
-    // open chat with placeholder text
     openChat(getResultHTML(
         "This is a placeholder response. If you see this, the UI is working!", 
         "Debug Button Clicked"
     ));
   });
 
-  // Close Button
+  // Close button listener
   closeBtn.addEventListener("click", closeChat);
 
-  // response handler
-  chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    
-    if (request.response) {
-        console.log("LLM Response Received in Content Script:", request.response);
-    }
+  // Handle follow-up question submission via send button
+  sendBtn.addEventListener("click", () => {
+    const question = questionInput.value.trim();
+    if (question.length === 0) return;
 
+    const userMessage = `<div class="gemini-user-message"><strong>You:</strong> ${question}</div>`;
+    chatBody.innerHTML += userMessage;
+    
+    questionInput.value = "";
+    
+    chatBody.innerHTML += getLoadingHTML();
+    chatBody.scrollTop = chatBody.scrollHeight;
+
+    chrome.runtime.sendMessage({
+      action: "sendFollowUpQuestion",
+      text: question,
+      selectedText: currentSelection
+    });
+  });
+
+  // Support Enter key for sending follow-up questions
+  questionInput.addEventListener("keypress", (e) => {
+    if (e.key === "Enter") {
+      sendBtn.click();
+    }
+  });
+
+  // Listen for responses from service worker and display in chat window
+  chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === "displayLLMResponse") {
       const { response, selectedText, isLoading } = request; 
       
@@ -150,9 +180,23 @@
         return;
       }
       
-      // Pass the sources to the rendering function
-      openChat(getResultHTML(response, selectedText));
+      if (chatWindow.style.display === "flex") {
+        // Append follow-up response to existing conversation
+        const assistantMessage = `<div class="gemini-assistant-message"><strong>Gemini:</strong> ${getResultHTMLContent(response)}</div>`;
+        chatBody.innerHTML += assistantMessage;
+        chatBody.scrollTop = chatBody.scrollHeight;
+      } else {
+        // First response: show with context
+        openChat(getResultHTML(response, selectedText));
+      }
     }
   });
+
+  // Extract and convert markdown response to HTML for display
+  const getResultHTMLContent = (text) => {
+    const converter = new showdown.Converter();
+    const htmlText = converter.makeHtml(text);
+    return htmlText;
+  };
 
 })();

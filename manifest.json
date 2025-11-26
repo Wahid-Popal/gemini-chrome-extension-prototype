@@ -1,12 +1,12 @@
 {
   "name": "Fact Checker Extension",
-  "version": "1.0",
+  "version": "1.01",
   "manifest_version": 3,
   "description": "Send highlighted text to an LLM and display the response in a chatbox.",
   "content_scripts": [
   {
     "matches": ["<all_urls>"], 
-    "js": ["showdown.min.js", "content.js"],
+    "js": ["config.js", "showdown.min.js", "content.js"],
     "css": ["content.css"],
      "run_at": "document_idle"
   }
@@ -20,7 +20,8 @@
     "https://generativelanguage.googleapis.com/*" 
   ],
   "background": {
-    "service_worker": "service-worker.js"
+    "service_worker": "service-worker.js",
+    "type": "module"
   },
   "web_accessible_resources": [
   {
