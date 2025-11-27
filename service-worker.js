@@ -1,4 +1,3 @@
-
 import { GEMINI_CONFIG } from './config.js';
 
 // Store conversation history per browser tab
@@ -36,6 +35,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 async function sendToGemini(text, tabId, selectedTextForDisplay, articleContent, isFollowUp = false) {
   const API_KEY = GEMINI_CONFIG.API_KEY;
   
+  // loading state – no verdict yet
   displayResponse("Analyzing selection...", tabId, selectedTextForDisplay, true);
 
   try {
@@ -137,8 +137,11 @@ async function sendToGemini(text, tabId, selectedTextForDisplay, articleContent,
 
     llmResponse = llmResponse + sourcesText;
 
-    // Send formatted response with sources back to content script
-    displayResponse(llmResponse, tabId, selectedTextForDisplay); 
+    // 🔹 NEW: infer a simple verdict from the response text
+    const verdict = inferVerdictFromResponse(llmResponse);
+
+    // Send formatted response with sources and verdict back to content script
+    displayResponse(llmResponse, tabId, selectedTextForDisplay, false, verdict); 
     
   } catch (error) {
     console.error("Gemini API call failed:", error.message || error);
@@ -150,13 +153,52 @@ async function sendToGemini(text, tabId, selectedTextForDisplay, articleContent,
   }
 }
 
+// 🔹 NEW: simple heuristic to guess a verdict from the LLM text
+function inferVerdictFromResponse(text) {
+  if (!text) return "Needs review";
+
+  const lower = text.toLowerCase();
+
+  if (
+    lower.includes("not supported") ||
+    lower.includes("false") ||
+    lower.includes("no strong evidence") ||
+    lower.includes("inaccurate")
+  ) {
+    return "Likely false";
+  }
+
+  if (
+    lower.includes("supported by") ||
+    lower.includes("strong evidence") ||
+    lower.includes("is true") ||
+    lower.includes("well-established") ||
+    lower.includes("accurate")
+  ) {
+    return "Likely true";
+  }
+
+  if (
+    lower.includes("partially true") ||
+    lower.includes("mixed") ||
+    lower.includes("uncertain") ||
+    lower.includes("some evidence")
+  ) {
+    return "Mixed / unclear";
+  }
+
+  return "Needs review";
+}
+
 // Send response back to content script for display in UI
-function displayResponse(llmResponse, tabId, selectedText, isLoading = false) {
+// 🔹 UPDATED: optional verdict parameter
+function displayResponse(llmResponse, tabId, selectedText, isLoading = false, verdict = null) {
   chrome.tabs.sendMessage(tabId, {
     action: "displayLLMResponse",
     response: llmResponse,
     selectedText: selectedText,
-    isLoading: isLoading
+    isLoading: isLoading,
+    verdict: verdict
   }).catch(error => {
     console.warn("Could not send message to tab (content script not ready or tab closed):", error); 
   });

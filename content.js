@@ -1,4 +1,3 @@
-
 (function () {
   // Prevent multiple instances of the extension UI from being injected
   if (document.getElementById("gemini-extension-root")) return;
@@ -19,6 +18,8 @@
     <div id="gemini-chat-window">
       <div class="gemini-header">
         <div class="gemini-header-title">Gemini Assistant</div>
+        <!-- 🔹 NEW: Quick verdict badge -->
+        <span id="gemini-verdict-badge" class="gemini-verdict-badge"></span>
         <button class="gemini-close-btn">&times;</button>
       </div>
       
@@ -43,9 +44,72 @@
   const closeBtn = root.querySelector(".gemini-close-btn");
   const questionInput = root.querySelector("#question");
   const sendBtn = root.querySelector("#question-send-btn");
+  const verdictBadge = root.querySelector("#gemini-verdict-badge"); // 🔹 NEW
 
   let currentSelection = "";
   let isChatOpen = false;
+
+  // 🔹 NEW: basic styling + default state for verdict badge
+  if (verdictBadge) {
+    verdictBadge.style.display = "none";
+    verdictBadge.style.marginLeft = "8px";
+    verdictBadge.style.padding = "2px 8px";
+    verdictBadge.style.borderRadius = "999px";
+    verdictBadge.style.fontSize = "12px";
+    verdictBadge.style.fontWeight = "500";
+  }
+
+  // 🔹 NEW: helper to update verdict badge text/colour
+  function updateVerdictBadge(verdict, isLoading) {
+    if (!verdictBadge) return;
+
+    if (isLoading) {
+      verdictBadge.style.display = "inline-block";
+      verdictBadge.textContent = "Checking...";
+      verdictBadge.style.backgroundColor = "#e5e7eb"; // grey
+      verdictBadge.style.color = "#374151";
+      verdictBadge.title = "Analyzing the selected text...";
+      return;
+    }
+
+    if (!verdict) {
+      verdictBadge.style.display = "none";
+      verdictBadge.title = "";
+      return;
+    }
+
+    verdictBadge.style.display = "inline-block";
+    verdictBadge.textContent = verdict;
+
+    const v = verdict.toLowerCase();
+
+    if (v.includes("likely true")) {
+      verdictBadge.style.backgroundColor = "#dcfce7"; // light green
+      verdictBadge.style.color = "#166534";           // dark green
+    } else if (v.includes("likely false")) {
+      verdictBadge.style.backgroundColor = "#fee2e2"; // light red
+      verdictBadge.style.color = "#991b1b";           // dark red
+    } else if (v.includes("mixed")) {
+      verdictBadge.style.backgroundColor = "#fef3c7"; // light yellow
+      verdictBadge.style.color = "#92400e";           // dark amber
+    } else {
+      verdictBadge.style.backgroundColor = "#e5e7eb"; // grey
+      verdictBadge.style.color = "#374151";
+    }
+
+    // 🔹 NEW: tooltip explanation for transparency
+    let tooltip = "";
+    if (v.includes("likely true")) {
+      tooltip = "Evidence-supported language detected in Gemini's response.";
+    } else if (v.includes("likely false")) {
+      tooltip = "Response indicates contradictions or lack of supporting evidence.";
+    } else if (v.includes("mixed")) {
+      tooltip = "Gemini shows mixed or uncertain signals about this claim.";
+    } else {
+      tooltip = "Insufficient certainty — further manual verification is recommended.";
+    }
+    verdictBadge.title = tooltip;
+  }
 
   // Display loading animation while API processes request
   const getLoadingHTML = () => `
@@ -91,6 +155,7 @@
   function closeChat() {
     isChatOpen = false;
     chatWindow.style.display = "none";
+    updateVerdictBadge(null, false); // 🔹 hide verdict when closing
   }
 
   // Event Listeners
@@ -119,6 +184,7 @@
     e.stopPropagation();
     
     openChat(getLoadingHTML());
+    updateVerdictBadge(null, true); // 🔹 show "Checking..." while waiting
     const articleContent = document.body.innerText;
 
     chrome.runtime.sendMessage({
@@ -138,6 +204,7 @@
         "This is a placeholder response. If you see this, the UI is working!", 
         "Debug Button Clicked"
     ));
+    updateVerdictBadge("Needs review", false); // 🔹 simple state for debug
   });
 
   // Close button listener
@@ -156,6 +223,8 @@
     chatBody.innerHTML += getLoadingHTML();
     chatBody.scrollTop = chatBody.scrollHeight;
 
+    updateVerdictBadge(null, true); // 🔹 loading for follow-up
+
     chrome.runtime.sendMessage({
       action: "sendFollowUpQuestion",
       text: question,
@@ -173,14 +242,24 @@
   // Listen for responses from service worker and display in chat window
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === "displayLLMResponse") {
-      const { response, selectedText, isLoading } = request; 
+      const { response, selectedText, isLoading, verdict } = request; 
       
       if (isLoading) {
         openChat(getLoadingHTML());
+        updateVerdictBadge(null, true);
         return;
       }
       
+      // not loading anymore – update verdict badge based on message
+      updateVerdictBadge(verdict, false);
+
       if (chatWindow.style.display === "flex") {
+        // 🔹 Remove the most recent loader before appending the answer
+        const loaders = chatBody.querySelectorAll(".gemini-loader-container");
+        if (loaders.length > 0) {
+          loaders[loaders.length - 1].remove();
+        }
+
         // Append follow-up response to existing conversation
         const assistantMessage = `<div class="gemini-assistant-message"><strong>Gemini:</strong> ${getResultHTMLContent(response)}</div>`;
         chatBody.innerHTML += assistantMessage;
